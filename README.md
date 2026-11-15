@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 �# DBS Zentrum
 
 A premium, fully client-side playground with three independent features:
@@ -341,3 +342,7 @@ The UI uses the DBS brand palette on a clean white base:
 
 The DBS logo renders "D" in black, "B" in red and "S" in yellow, with "Deutsch-Bildungsstudio" underneath.
 The look is simple, elegant, modern and responsive  cards stack vertically on mobile.
+=======
+# dbs2
+dbs project
+>>>>>>> origin/main
