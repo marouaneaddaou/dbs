@@ -6,10 +6,15 @@ export const dynamic = 'force-dynamic';
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json().catch(() => ({}));
-    const password = typeof body?.password === 'string' ? body.password : '';
+    const rawPassword = typeof body?.password === 'string' ? body.password : '';
+    const password = rawPassword.trim();
 
     const expectedPassword = getAdminPassword();
-    if (!expectedPassword || password !== expectedPassword) {
+    if (!expectedPassword) {
+      console.error('[admin-login] ADMIN_KEY is not configured on the server (environment variable missing or empty).');
+      return NextResponse.json({ ok: false }, { status: 401 });
+    }
+    if (password !== expectedPassword) {
       return NextResponse.json({ ok: false }, { status: 401 });
     }
 
@@ -24,7 +29,8 @@ export async function POST(req: NextRequest) {
       maxAge: getAdminCookieMaxAge(),
     });
     return res;
-  } catch {
+  } catch (error) {
+    console.error('[admin-login] login failed after password check:', error);
     return NextResponse.json({ ok: false }, { status: 500 });
   }
 }

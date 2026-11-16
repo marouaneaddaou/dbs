@@ -16,6 +16,7 @@ import {
   syncParticipantDataForConfig,
 } from "../lib/participants";
 import { createEmptySharedData, sanitizeSharedData } from "../lib/shared/schema";
+import { createAdminSessionToken, getAdminPassword, verifyAdminSessionToken } from "../lib/server/admin-auth";
 
 const BOX_GROUPS: BoxGroup[] = GROUP_SEEDS.map((seed) => ({
   id: seed.id,
@@ -922,5 +923,50 @@ ok("A-F are seeded once from existing memberships without overwriting current da
   const second = migrateGroupSeeds(migrated.data, 456);
   assert.equal(second.changed, false, "a completed migration never reseeds deleted groups");
 });
+
+console.log("Admin authentication: password source + session tokens");
+{
+  const savedAdminKey = process.env.ADMIN_KEY;
+  const savedAuthSecret = process.env.AUTH_SECRET;
+
+  ok("getAdminPassword reads process.env.ADMIN_KEY and trims it", () => {
+    process.env.ADMIN_KEY = "  Secret-Pass-2026  ";
+    assert.equal(getAdminPassword(), "Secret-Pass-2026");
+  });
+
+  ok("getAdminPassword returns empty string when ADMIN_KEY is unset (no hardcoded fallback)", () => {
+    delete process.env.ADMIN_KEY;
+    assert.equal(getAdminPassword(), "");
+  });
+
+  ok("login comparison rejects wrong password and accepts the configured one", () => {
+    process.env.ADMIN_KEY = "Correct-Password";
+    const expected = getAdminPassword();
+    assert.notEqual("wrong-password".trim(), expected);
+    assert.notEqual("".trim(), expected, "empty submission never matches a configured key");
+    assert.equal("  Correct-Password ".trim(), expected, "surrounding whitespace is tolerated");
+    delete process.env.ADMIN_KEY;
+    assert.notEqual("Correct-Password", getAdminPassword(), "no key configured means no match");
+  });
+
+  ok("session token roundtrip verifies", () => {
+    const token = createAdminSessionToken();
+    assert.equal(verifyAdminSessionToken(token), true);
+  });
+
+  ok("tampered and empty session tokens are rejected", () => {
+    const token = createAdminSessionToken();
+    const [payload, sig] = token.split(".");
+    const flipped = (sig[0] === "A" ? "B" : "A") + sig.slice(1);
+    assert.equal(verifyAdminSessionToken(`${payload}.${flipped}`), false);
+    assert.equal(verifyAdminSessionToken(""), false);
+    assert.equal(verifyAdminSessionToken("garbage"), false);
+  });
+
+  if (savedAdminKey === undefined) delete process.env.ADMIN_KEY;
+  else process.env.ADMIN_KEY = savedAdminKey;
+  if (savedAuthSecret === undefined) delete process.env.AUTH_SECRET;
+  else process.env.AUTH_SECRET = savedAuthSecret;
+}
 
 console.log(`\nAll ${passed} logic checks passed.`);

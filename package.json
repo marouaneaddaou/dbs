@@ -13,7 +13,8 @@
     "test:e2e:boxes": "tsx scripts/e2e-boxes.ts",
     "test:e2e:groups": "tsx scripts/e2e-box-groups.ts",
     "test:e2e:participants": "tsx scripts/e2e-participants.ts",
-    "test:e2e:modifier": "tsx scripts/e2e-modifier.ts"
+    "test:e2e:modifier": "tsx scripts/e2e-modifier.ts",
+    "test:e2e:admin": "tsx scripts/e2e-admin-auth.ts"
   },
   "dependencies": {
     "@vercel/blob": "^2.8.2",
