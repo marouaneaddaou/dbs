@@ -74,7 +74,5 @@ export function getAdminCookieMaxAge(): number {
 }
 
 export function getAdminPassword(): string {
-  const pwd = process.env.ADMIN_PASSWORD;
-  if (pwd && pwd.trim().length > 0) return pwd.trim();
-  return "1234";
+  return (process.env.ADMIN_KEY ?? "").trim();
 }

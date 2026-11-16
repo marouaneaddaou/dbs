@@ -8,7 +8,8 @@ export async function POST(req: NextRequest) {
     const body = await req.json().catch(() => ({}));
     const password = typeof body?.password === 'string' ? body.password : '';
 
-    if (password !== getAdminPassword()) {
+    const expectedPassword = getAdminPassword();
+    if (!expectedPassword || password !== expectedPassword) {
       return NextResponse.json({ ok: false }, { status: 401 });
     }
 
