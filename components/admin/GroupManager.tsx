@@ -1,18 +1,27 @@
 "use client";
 
 import { useState } from "react";
-import { AlertCircle, Pencil, Plus, RefreshCw, Save, Trash2, UserPlus, Users, X } from "lucide-react";
+import { AlertCircle, EyeOff, Pencil, Plus, RefreshCw, Save, Trash2, UserPlus, Users, X } from "lucide-react";
 import type { BoxGroupRecord } from "@/types/participants";
 import { useGroups } from "@/lib/use-groups";
+import { hideGroup, restoreAllHiddenGroups, useHiddenGroupIds } from "@/lib/hidden-groups";
+import {
+  DRAFT_SCOPE,
+  hideParticipant,
+  participantHideKey,
+  useHiddenParticipantKeys,
+} from "@/lib/hidden-participants";
 import { normalizeNames, parseNameList } from "@/lib/randomization";
 import { Button } from "@/components/ui/Button";
 import { Card, CardBody, CardHeader } from "@/components/ui/Card";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { Field, Input, Textarea } from "@/components/ui/Field";
 import { Modal } from "@/components/ui/Modal";
+import { ParticipantDeleteDialog } from "@/components/ui/ParticipantDeleteDialog";
 import { useToast } from "@/components/ui/Toast";
 
 interface GroupFormState {
+  mode: "create" | "edit";
   id: string;
   name: string;
   time: string;
@@ -27,16 +36,44 @@ export function GroupManager() {
     saving,
     error,
     refresh,
+    createGroup,
     updateGroup,
     deleteGroup,
   } = useGroups();
+  const hiddenIds = useHiddenGroupIds();
+  const hiddenParticipantKeys = useHiddenParticipantKeys();
   const [form, setForm] = useState<GroupFormState | null>(null);
   const [newName, setNewName] = useState("");
   const [pasteNames, setPasteNames] = useState("");
+  const [deleteChoice, setDeleteChoice] = useState<BoxGroupRecord | null>(null);
   const [pendingDelete, setPendingDelete] = useState<BoxGroupRecord | null>(null);
+  const [participantChoice, setParticipantChoice] = useState<{
+    index: number;
+    name: string;
+  } | null>(null);
+
+  const hiddenSet = new Set(hiddenIds);
+  const visibleGroups = groups.filter((group) => !hiddenSet.has(group.id));
+  const hiddenCount = groups.length - visibleGroups.length;
+
+  const participantScope = form?.id || DRAFT_SCOPE;
+  const hiddenParticipantSet = new Set(hiddenParticipantKeys);
+  const visibleNameEntries = (form?.names ?? [])
+    .map((name, index) => ({ name, index }))
+    .filter(
+      (entry) => !hiddenParticipantSet.has(participantHideKey(participantScope, entry.name)),
+    );
+  const hiddenNameCount = (form?.names.length ?? 0) - visibleNameEntries.length;
+
+  function startCreate() {
+    setForm({ mode: "create", id: "", name: "", time: "", names: [] });
+    setNewName("");
+    setPasteNames("");
+  }
 
   function startEdit(record: BoxGroupRecord) {
     setForm({
+      mode: "edit",
       id: record.id,
       name: record.name,
       time: record.time,
@@ -76,17 +113,14 @@ export function GroupManager() {
     });
   }
 
-  function removeParticipant(index: number) {
-    setForm((prev) =>
-      prev ? { ...prev, names: prev.names.filter((_, i) => i !== index) } : prev,
-    );
-  }
-
-  async function saveGroup() {
-    if (!form || saving) return;
-    const name = form.name.trim();
-    const time = form.time.trim();
-    const names = normalizeNames(form.names);
+  async function saveGroup(
+    target: GroupFormState | null = form,
+    successMessage?: string,
+  ) {
+    if (!target || saving) return;
+    const name = target.name.trim();
+    const time = target.time.trim();
+    const names = normalizeNames(target.names);
 
     if (!name) {
       toast.error("Gib einen Gruppennamen ein.");
@@ -103,14 +137,47 @@ export function GroupManager() {
 
     try {
       const input = { name, time, participants: names };
-      await updateGroup(form.id, input);
-      setForm(null);
-      toast.success("Gruppe aktualisiert.");
+      if (target.mode === "create") {
+        await createGroup(input);
+        setForm(null);
+        toast.success(successMessage ?? "Gruppe erstellt.");
+      } else {
+        await updateGroup(target.id, input);
+        setForm(null);
+        toast.success(successMessage ?? "Gruppe aktualisiert.");
+      }
     } catch (saveError) {
       toast.error(
         saveError instanceof Error ? saveError.message : "Die Gruppe konnte nicht gespeichert werden.",
       );
     }
+  }
+
+  async function confirmPermanentParticipantDelete() {
+    if (!participantChoice || !form) return;
+    const { index, name } = participantChoice;
+    const nextForm = {
+      ...form,
+      names: form.names.filter((_, entryIndex) => entryIndex !== index),
+    };
+    setParticipantChoice(null);
+    setForm(nextForm);
+    if (form.mode === "create") {
+      // Nothing saved yet – removing it from the draft is already permanent.
+      toast.success(`„${name}“ aus dem Entwurf entfernt.`);
+      return;
+    }
+    // Persist immediately so the name can never come back after a refresh.
+    await saveGroup(nextForm, `„${name}“ endgültig gelöscht.`);
+  }
+
+  function confirmTemporaryParticipantHide() {
+    if (!participantChoice || !form) return;
+    hideParticipant(participantScope, participantChoice.name);
+    setParticipantChoice(null);
+    toast.success(
+      "Name vorübergehend ausgeblendet – er kehrt beim Spielende automatisch zurück.",
+    );
   }
 
   async function removeGroup() {
@@ -126,12 +193,34 @@ export function GroupManager() {
     }
   }
 
+  function choosePermanentDelete() {
+    if (!deleteChoice) return;
+    setPendingDelete(deleteChoice);
+    setDeleteChoice(null);
+  }
+
+  function chooseTemporaryHide() {
+    if (!deleteChoice) return;
+    hideGroup(deleteChoice.id);
+    setDeleteChoice(null);
+    toast.success("Gruppe ausgeblendet – sie kehrt beim Spielende automatisch zurück.");
+  }
+
   return (
     <Card>
       <CardHeader
         title="Gruppen"
-        subtitle={loading ? "Gruppen werden geladen …" : `${groups.length} Gruppen`}
+        subtitle={loading ? "Gruppen werden geladen …" : `${visibleGroups.length} Gruppen`}
         icon={<Users className="h-5 w-5" />}
+        action={
+          <Button
+            icon={<Plus className="h-4 w-4" />}
+            onClick={startCreate}
+            disabled={loading}
+          >
+            Neue Gruppe
+          </Button>
+        }
       />
       <CardBody className="p-0">
         {error ? (
@@ -148,6 +237,18 @@ export function GroupManager() {
               disabled={loading}
             >
               Erneut laden
+            </Button>
+          </div>
+        ) : null}
+
+        {hiddenCount > 0 ? (
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 bg-gray-50 px-5 py-3 text-sm text-gray-500">
+            <span>
+              {hiddenCount} Gruppe(n) temporär ausgeblendet – sie kehren beim Spielende oder
+              Zurücksetzen automatisch zurück.
+            </span>
+            <Button size="sm" variant="ghost" onClick={() => restoreAllHiddenGroups()}>
+              Wieder anzeigen
             </Button>
           </div>
         ) : null}
@@ -186,14 +287,28 @@ export function GroupManager() {
                     Noch keine Gruppen vorhanden.
                   </td>
                 </tr>
+              ) : visibleGroups.length === 0 ? (
+                <tr>
+                  <td colSpan={4} className="px-5 py-10 text-center text-sm text-gray-400">
+                    Alle Gruppen sind gerade ausgeblendet.
+                  </td>
+                </tr>
               ) : (
-                groups.map((group) => (
+                visibleGroups.map((group) => (
                   <tr
                     key={group.id}
                     className="border-b border-gray-100 last:border-0 hover:bg-gray-50/60"
                   >
                     <td className="px-5 py-4 align-middle">
-                      <p className="font-medium text-ink-900">{group.name}</p>
+                      <div className="flex items-center gap-2">
+                        <p className="font-medium text-ink-900">{group.name}</p>
+                        <IconBtn
+                          label="Gruppe löschen"
+                          tone="danger"
+                          icon={<Trash2 className="h-4 w-4" />}
+                          onClick={() => setDeleteChoice(group)}
+                        />
+                      </div>
                     </td>
                     <td className="px-5 py-4 align-middle text-sm text-gray-600">
                       {group.time || "—"}
@@ -208,12 +323,6 @@ export function GroupManager() {
                           icon={<Pencil className="h-4 w-4" />}
                           onClick={() => startEdit(group)}
                         />
-                        <IconBtn
-                          label="Gruppe löschen"
-                          tone="danger"
-                          icon={<Trash2 className="h-4 w-4" />}
-                          onClick={() => setPendingDelete(group)}
-                        />
                       </div>
                     </td>
                   </tr>
@@ -227,7 +336,7 @@ export function GroupManager() {
       <Modal
         open={!!form}
         onClose={() => (saving ? undefined : setForm(null))}
-        title="Gruppe bearbeiten"
+        title={form?.mode === "create" ? "Neue Gruppe" : "Gruppe bearbeiten"}
         description="Name, Uhrzeit und Teilnehmende werden dauerhaft in der Datenbank gespeichert und synchronisiert."
         size="lg"
         footer={
@@ -236,11 +345,11 @@ export function GroupManager() {
               Abbrechen
             </Button>
             <Button
-              icon={<Save className="h-4 w-4" />}
+              icon={form?.mode === "create" ? <Plus className="h-4 w-4" /> : <Save className="h-4 w-4" />}
               onClick={() => void saveGroup()}
               loading={saving}
             >
-              Speichern
+              {form?.mode === "create" ? "Erstellen" : "Speichern"}
             </Button>
           </>
         }
@@ -273,7 +382,11 @@ export function GroupManager() {
             <div className="space-y-3">
               <Field
                 label="Teilnehmende"
-                hint={`${form.names.length} Name(n) in dieser Gruppe.`}
+                hint={
+                  hiddenNameCount > 0
+                    ? `${visibleNameEntries.length} sichtbar, ${hiddenNameCount} temporär ausgeblendet.`
+                    : `${form.names.length} Name(n) in dieser Gruppe.`
+                }
               >
                 <Textarea
                   value={pasteNames}
@@ -327,20 +440,26 @@ export function GroupManager() {
               <p className="rounded-xl border border-dashed border-gray-300 bg-gray-50 px-4 py-6 text-center text-sm text-gray-400">
                 Noch keine Teilnehmenden. Füge mindestens einen Namen hinzu.
               </p>
+            ) : visibleNameEntries.length === 0 ? (
+              <p className="rounded-xl border border-dashed border-gray-300 bg-gray-50 px-4 py-6 text-center text-sm text-gray-400">
+                Alle Namen sind vorübergehend ausgeblendet.
+              </p>
             ) : (
               <ul className="grid gap-2 sm:grid-cols-2">
-                {form.names.map((name, index) => (
-                  <li key={`${name}-${index}`} className="flex items-center gap-2">
+                {visibleNameEntries.map((entry) => (
+                  <li key={`${entry.name}-${entry.index}`} className="flex items-center gap-2">
                     <Input
-                      value={name}
-                      onChange={(event) => renameParticipant(index, event.target.value)}
+                      value={entry.name}
+                      onChange={(event) => renameParticipant(entry.index, event.target.value)}
                       className="h-9"
                     />
                     <Button
                       variant="ghost"
                       size="icon"
-                      onClick={() => removeParticipant(index)}
-                      aria-label={`${name} entfernen`}
+                      onClick={() =>
+                        setParticipantChoice({ index: entry.index, name: entry.name })
+                      }
+                      aria-label={`${entry.name} entfernen`}
                       className="text-gray-400 hover:text-brand-600"
                     >
                       <X className="h-4 w-4" />
@@ -351,6 +470,69 @@ export function GroupManager() {
             )}
           </div>
         ) : null}
+      </Modal>
+
+      <Modal
+        open={!!deleteChoice}
+        onClose={() => (saving ? undefined : setDeleteChoice(null))}
+        title="Gruppe löschen?"
+        description={
+          deleteChoice
+            ? `„${deleteChoice.name}“ entfernen – wähle die gewünschte Aktion.`
+            : undefined
+        }
+        size="sm"
+        footer={
+          <Button
+            variant="secondary"
+            onClick={() => setDeleteChoice(null)}
+            disabled={saving}
+          >
+            Abbrechen
+          </Button>
+        }
+      >
+        <div className="space-y-3">
+          <button
+            type="button"
+            onClick={choosePermanentDelete}
+            disabled={saving}
+            className="flex w-full items-start gap-3 rounded-xl border border-gray-200 bg-white p-4 text-left transition-colors hover:border-brand-300 hover:bg-brand-50 disabled:opacity-60"
+          >
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-600 ring-1 ring-brand-100">
+              <Trash2 className="h-4 w-4" />
+            </span>
+            <span className="min-w-0">
+              <span className="block text-sm font-semibold text-ink-900">
+                Dauerhaft löschen
+              </span>
+              <span className="mt-0.5 block text-xs text-gray-500">
+                Die Gruppe wird endgültig aus der Datenbank entfernt und bleibt auch nach einem
+                Neustart oder auf einem anderen Gerät verschwunden.
+              </span>
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={chooseTemporaryHide}
+            disabled={saving}
+            className="flex w-full items-start gap-3 rounded-xl border border-gray-200 bg-white p-4 text-left transition-colors hover:border-gold-300 hover:bg-gold-50 disabled:opacity-60"
+          >
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-gold-50 text-gold-600 ring-1 ring-gold-200">
+              <EyeOff className="h-4 w-4" />
+            </span>
+            <span className="min-w-0">
+              <span className="block text-sm font-semibold text-ink-900">
+                Temporär ausblenden
+              </span>
+              <span className="mt-0.5 block text-xs text-gray-500">
+                Nur für die laufende Sitzung ausblenden. Namen und Einstellungen bleiben
+                erhalten; beim Spielende oder Zurücksetzen kehrt die Gruppe automatisch zurück.
+              </span>
+            </span>
+          </button>
+        </div>
       </Modal>
 
       <ConfirmDialog
@@ -364,6 +546,15 @@ export function GroupManager() {
         confirmLabel="Löschen"
         onConfirm={() => void removeGroup()}
         onCancel={() => (saving ? undefined : setPendingDelete(null))}
+      />
+
+      <ParticipantDeleteDialog
+        open={!!participantChoice}
+        name={participantChoice?.name ?? ""}
+        busy={saving}
+        onClose={() => setParticipantChoice(null)}
+        onConfirmPermanent={() => void confirmPermanentParticipantDelete()}
+        onConfirmTemporary={confirmTemporaryParticipantHide}
       />
     </Card>
   );

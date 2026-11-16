@@ -1,6 +1,6 @@
 import { createEmptySharedState, isSharedStateDocument, normalizeSharedStateDocument, SHARED_BLOB_PATH, SharedStateDocument } from "@/lib/shared/schema";
 import { head, get, put } from "@vercel/blob";
-import { readFile, writeFile, mkdir } from "fs/promises";
+import { readFile, writeFile, mkdir, rename, copyFile, unlink } from "fs/promises";
 import { join } from "path";
 
 export interface SharedStateResult {
@@ -14,6 +14,77 @@ export function isBlobConfigured(): boolean {
 
 function getLocalDataPath(): string {
   return join(process.cwd(), ".data", "shared-state.json");
+}
+
+function getLocalBackupPath(): string {
+  return `${getLocalDataPath()}.bak`;
+}
+
+const RENAME_ATTEMPTS = 5;
+
+/**
+ * Atomic local write: write to a temp file and rename it into place so a
+ * concurrent reader never sees a torn/partial JSON document (which would be
+ * treated as empty state and could wipe all data on the next mutation).
+ *
+ * Before swapping, the previous good document is kept as `.bak` so a failed
+ * or invalid read can recover instead of silently starting from empty state.
+ * Rename can transiently fail on Windows (antivirus/indexer holding the
+ * target), so it is retried; leftovers are cleaned up best-effort.
+ */
+async function writeLocalFileAtomic(path: string, contents: string): Promise<void> {
+  const tmpPath = `${path}.${process.pid}.${Date.now()}.tmp`;
+  await writeFile(tmpPath, contents, "utf8");
+  try {
+    // Only rotate a parseable main file into `.bak` so the backup can never
+    // be poisoned by a corrupt document.
+    const previous = await readFile(path, "utf8");
+    JSON.parse(previous);
+    await copyFile(path, `${path}.bak`);
+  } catch {
+    // No previous file or unreadable/invalid — keep the existing backup.
+  }
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt < RENAME_ATTEMPTS; attempt += 1) {
+    try {
+      await rename(tmpPath, path);
+      return;
+    } catch (err) {
+      lastError = err;
+      await new Promise((resolve) => setTimeout(resolve, 40 * (attempt + 1)));
+    }
+  }
+  await unlink(tmpPath).catch(() => {});
+  throw lastError;
+}
+
+/**
+ * Reads and validates the local document. Returns `null` only when the file
+ * does not exist. Any other failure (I/O error, torn/invalid JSON) throws so
+ * callers fail loudly instead of treating existing data as empty state. */
+async function readLocalSharedState(): Promise<SharedStateDocument | null> {
+  const path = getLocalDataPath();
+  try {
+    const text = await readFile(path, "utf8");
+    const parsed = JSON.parse(text);
+    if (isSharedStateDocument(parsed)) {
+      return normalizeSharedStateDocument(parsed);
+    }
+    throw new Error("shared state failed schema validation");
+  } catch (err: any) {
+    if (err?.code === "ENOENT") return null;
+    // Corrupt or unreadable main file: recover from the last good backup.
+    try {
+      const text = await readFile(getLocalBackupPath(), "utf8");
+      const parsed = JSON.parse(text);
+      if (isSharedStateDocument(parsed)) {
+        return normalizeSharedStateDocument(parsed);
+      }
+    } catch {
+      // Fall through to the original error.
+    }
+    throw err;
+  }
 }
 
 export async function readSharedState(): Promise<SharedStateResult> {
@@ -46,16 +117,8 @@ export async function readSharedState(): Promise<SharedStateResult> {
     }
   }
 
-  try {
-    const path = getLocalDataPath();
-    const text = await readFile(path, "utf8");
-    const parsed = JSON.parse(text);
-    if (isSharedStateDocument(parsed)) {
-      return { state: normalizeSharedStateDocument(parsed), etag: null };
-    }
-  } catch {
-    // ignore
-  }
+  const state = await readLocalSharedState();
+  if (state) return { state, etag: null };
   return { state: createEmptySharedState(), etag: null };
 }
 
@@ -80,7 +143,7 @@ export async function writeSharedState(state: SharedStateDocument, ifMatch?: str
 
   const path = getLocalDataPath();
   await mkdir(join(process.cwd(), ".data"), { recursive: true });
-  await writeFile(path, json, "utf8");
+  await writeLocalFileAtomic(path, json);
   return { etag: null };
 }
 
@@ -103,11 +166,17 @@ export async function createSharedStateIfNotExists(state: SharedStateDocument): 
 
   const path = getLocalDataPath();
   try {
-    await readFile(path, "utf8");
+    const text = await readFile(path, "utf8");
+    JSON.parse(text);
     return { created: false, etag: null };
-  } catch {
+  } catch (err: any) {
+    if (err?.code !== "ENOENT") {
+      // The file exists but is unreadable/invalid: never overwrite it with
+      // fresh seeds — surface the error instead of wiping data.
+      throw err;
+    }
     await mkdir(join(process.cwd(), ".data"), { recursive: true });
-    await writeFile(path, JSON.stringify(state), "utf8");
+    await writeLocalFileAtomic(path, JSON.stringify(state));
     return { created: true, etag: null };
   }
 }

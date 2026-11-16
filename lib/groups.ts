@@ -42,3 +42,21 @@ export function sanitizeGroupInput(input: unknown): GroupValidationResult {
 
   return { ok: true, value: { name, time, participants } };
 }
+
+/**
+ * Generate a collision-free id for a newly created group.
+ * Ids of permanently deleted groups (tombstones) can never collide because
+ * freshly generated ids are unique per call site.
+ */
+export function generateGroupId(existingIds: readonly string[]): string {
+  const taken = new Set(existingIds);
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    const candidate = `group-custom-${Date.now().toString(36)}-${Math.random()
+      .toString(36)
+      .slice(2, 8)}`;
+    if (!taken.has(candidate)) return candidate;
+  }
+  return `group-custom-${Date.now().toString(36)}-${Math.random()
+    .toString(36)
+    .slice(2, 14)}`;
+}

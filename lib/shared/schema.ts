@@ -17,6 +17,12 @@ export interface SharedData {
   boxGroupMemberships: BoxGroupMemberships;
   boxGroups: BoxGroupRecord[];
   boxGroupSeedVersion: number;
+  /**
+   * Tombstones of permanently deleted groups. A group id listed here must
+   * never be re-created by seed migration, backup restore or any other
+   * automatic initialization — permanent deletion is permanent.
+   */
+  deletedGroupIds: string[];
   votingRooms: VotingRoomRecord[];
   quizRooms: QuizRoom[];
   quizSessions: Record<string, QuizSessionRecord>;
@@ -39,6 +45,7 @@ export function createEmptySharedData(): SharedData {
     boxGroupMemberships: {},
     boxGroups: [],
     boxGroupSeedVersion: 0,
+    deletedGroupIds: [],
     votingRooms: [],
     quizRooms: [],
     quizSessions: {},
@@ -68,6 +75,22 @@ export function isSharedStateDocument(value: unknown): value is SharedStateDocum
   if (typeof value.updatedAt !== "number") return false;
   if (!isRecord(value.data)) return false;
   return true;
+}
+
+export const MAX_DELETED_GROUP_TOMBSTONES = 500;
+
+export function sanitizeDeletedGroupIds(input: unknown): string[] {
+  if (!Array.isArray(input)) return [];
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const entry of input) {
+    if (typeof entry !== "string") continue;
+    const id = entry.trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    result.push(id);
+  }
+  return result.slice(-MAX_DELETED_GROUP_TOMBSTONES);
 }
 
 export function sanitizeSharedData(input: unknown): SharedData {
@@ -100,6 +123,7 @@ export function sanitizeSharedData(input: unknown): SharedData {
       data.boxGroupSeedVersion > 0
         ? Math.floor(data.boxGroupSeedVersion)
         : 0,
+    deletedGroupIds: sanitizeDeletedGroupIds(data.deletedGroupIds),
     votingRooms: Array.isArray(data.votingRooms) ? (data.votingRooms as VotingRoomRecord[]) : [],
     quizRooms: Array.isArray(data.quizRooms) ? (data.quizRooms as QuizRoom[]) : [],
     quizSessions: isRecord(data.quizSessions) ? (data.quizSessions as Record<string, QuizSessionRecord>) : {},
@@ -125,6 +149,8 @@ export function mergeSharedData(base: SharedData, incoming: SharedData): SharedD
       incoming.boxGroupSeedVersion ?? 0,
       base.boxGroupSeedVersion ?? 0,
     ),
+    // Tombstones are server-owned: merging must never drop a deletion.
+    deletedGroupIds: base.deletedGroupIds,
     votingRooms: incoming.votingRooms ?? base.votingRooms,
     quizRooms: incoming.quizRooms ?? base.quizRooms,
     quizSessions: incoming.quizSessions ?? base.quizSessions,

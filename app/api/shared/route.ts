@@ -46,10 +46,12 @@ export async function PUT(req: NextRequest) {
     }
 
     // Groups are owned by /api/groups. A generic shared-data push must never
-    // overwrite newer group records with a stale browser cache.
+    // overwrite newer group records with a stale browser cache — this includes
+    // the deletion tombstones that keep permanently deleted groups deleted.
     const mergedData = sanitizeSharedData({
       ...incomingData,
       boxGroups: current.state.data.boxGroups,
+      deletedGroupIds: current.state.data.deletedGroupIds,
       boxGroupSeedVersion: Math.max(
         incomingData.boxGroupSeedVersion,
         current.state.data.boxGroupSeedVersion,

@@ -35,6 +35,7 @@ import { useLocalStorage, useHydrated } from "@/lib/hooks";
 import { normalizeCode, isRoomExpired } from "@/lib/voting";
 import { buildQuizShareUrl, removeQuizHistory } from "@/lib/quiz";
 import { logoutAdmin } from "@/lib/admin-auth";
+import { restoreAllHiddenGroups } from "@/lib/hidden-groups";
 import { AdminGate } from "@/components/admin/AdminGate";
 import { GroupManager } from "@/components/admin/GroupManager";
 import { ModifierModal } from "@/components/admin/ModifierModal";
@@ -62,6 +63,7 @@ export default function AdminPage() {
     <AdminGate
       title="Admin-Anmeldung"
       description="Gib das Admin-Passwort ein, um das Kontrollzentrum für Boxen, Quizze und Abstimmungen zu öffnen."
+      showWelcome
     >
       <AdminPageContent />
     </AdminGate>
@@ -245,6 +247,7 @@ function AdminPageContent() {
       delete next[config.id];
       return next;
     });
+    restoreAllHiddenGroups();
     toast.success(`Fortschritt für „${config.name || "Ohne Titel"}“ zurückgesetzt.`);
   }
 
@@ -255,13 +258,15 @@ function AdminPageContent() {
       delete next[config.id];
       return next;
     });
+    restoreAllHiddenGroups();
     toast.success("Spiel entfernt.");
   }
 
   const loading = !hydrated;
 
   return (
-    <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6">
+    <>
+      <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6">
       <PageHeader
         eyebrow="Kontrollzentrum"
         title="Admin-Dashboard"
@@ -722,7 +727,8 @@ function AdminPageContent() {
         }}
         onCancel={() => setPending(null)}
       />
-    </div>
+      </div>
+    </>
   );
 }
 

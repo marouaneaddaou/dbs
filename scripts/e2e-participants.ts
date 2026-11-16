@@ -113,6 +113,10 @@ function configParticipants(state: SharedStateDocument) {
   return state.data.boxConfigs.find((config) => config.id === GROUP.id)?.participants ?? [];
 }
 
+function recordParticipants(state: SharedStateDocument) {
+  return state.data.boxGroups.find((group) => group.id === GROUP.id)?.participants ?? [];
+}
+
 async function addName(page: Page, name: string) {
   await page.getByPlaceholder("Einen Namen hinzufügen").fill(name);
   await page.getByRole("button", { name: "Hinzufügen", exact: true }).click();
@@ -122,8 +126,25 @@ async function addName(page: Page, name: string) {
 
 async function removeName(page: Page, name: string) {
   await page.getByLabel(`${name} entfernen`).click();
+  await page.getByRole("button", { name: "Endgültig löschen" }).click();
+  await page.getByRole("button", { name: "Löschen", exact: true }).click();
   const removed = await waitForParticipant(page, name, false);
   if (!removed) throw new Error("name was not removed from the participant list");
+}
+
+/** An aborted earlier run can leave `E2E …` names in the seed roster; strip them first. */
+async function cleanLeftoverE2ENames(context: BrowserContext) {
+  const state = await readSharedState(context);
+  const group = state.data.boxGroups.find((entry) => entry.id === GROUP.id);
+  if (!group) return;
+  const leftovers = group.participants.filter((name) => name.startsWith("E2E "));
+  if (leftovers.length === 0) return;
+  const clean = group.participants.filter((name) => !name.startsWith("E2E "));
+  const res = await context.request.put(
+    `${BASE}/api/groups/${encodeURIComponent(GROUP.id)}/`,
+    { data: { name: group.name, time: group.time, participants: clean } },
+  );
+  if (!res.ok()) throw new Error(`leftover name cleanup failed: ${res.status()}`);
 }
 
 async function run() {
@@ -136,6 +157,8 @@ async function run() {
 
   const first = await openBoxes(browser);
   const second = await openBoxes(browser);
+
+  await cleanLeftoverE2ENames(first.context);
 
   try {
     await openGroup(first.page);
@@ -154,10 +177,15 @@ async function run() {
       (state) =>
         !!findParticipant(state, TEST_NAME) &&
         membershipNames(state).includes(TEST_NAME) &&
-        configParticipants(state).includes(TEST_NAME),
+        configParticipants(state).includes(TEST_NAME) &&
+        // The group record is the source of truth re-applied when a group is
+        // opened; wait for the PUT to land so a later open cannot re-render
+        // the pre-add roster.
+        recordParticipants(state).includes(TEST_NAME),
     );
     const savedRecord = findParticipant(withName, TEST_NAME);
     check("new participant and membership are persisted on the server", !!savedRecord);
+    const expectedCount = recordParticipants(withName).length;
 
     await first.page.reload();
     await first.page.getByRole("heading", { name: "Zufallsboxen" }).first().waitFor({ state: "visible", timeout: 30_000 });
@@ -176,10 +204,19 @@ async function run() {
       { timeout: 30_000 },
     );
     check("a second device pulls the new participant from the server", !!pulled);
+    // The open re-applies the group record onto the config, so wait until the
+    // second device has also refetched the updated record (card badge count)
+    // before opening the setup.
+    await second.page
+      .getByRole("button", {
+        name: new RegExp(`${GROUP.label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} mit ${expectedCount} Namen öffnen`),
+      })
+      .first()
+      .waitFor({ state: "visible", timeout: 30_000 });
     await openGroup(second.page);
     check(
       "the name is visible on the second device",
-      await waitForParticipant(second.page, TEST_NAME, true),
+      await waitForParticipant(second.page, TEST_NAME, true, 30_000),
     );
 
     await removeName(second.page, TEST_NAME);
@@ -203,7 +240,9 @@ async function run() {
     await addName(first.page, TEST_NAME);
     const reAdded = await waitForSharedState(
       first.context,
-      (state) => membershipNames(state).includes(TEST_NAME),
+      (state) =>
+        membershipNames(state).includes(TEST_NAME) &&
+        recordParticipants(state).includes(TEST_NAME),
     );
     const reAddedRecord = findParticipant(reAdded, TEST_NAME);
     const duplicateCount = reAdded.data.boxParticipants.filter(
@@ -219,7 +258,7 @@ async function run() {
     await openGroup(second.page);
     check(
       "the re-added name synchronizes to the second device",
-      await waitForParticipant(second.page, TEST_NAME, true),
+      await waitForParticipant(second.page, TEST_NAME, true, 30_000),
     );
 
     await removeName(second.page, TEST_NAME);

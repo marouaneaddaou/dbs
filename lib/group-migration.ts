@@ -38,10 +38,14 @@ export function migrateGroupSeeds(
   }));
   let participants = [...data.boxParticipants];
   const memberships = { ...data.boxGroupMemberships };
+  const tombstoned = new Set(data.deletedGroupIds);
   const used = new Set<number>();
   const seeded = [];
 
   for (const seed of GROUP_SEEDS) {
+    // Permanently deleted groups are never re-seeded, even when the seed
+    // version was lost (fresh/corrupt state, restored old backup, ...).
+    if (tombstoned.has(seed.id)) continue;
     const seedName = normalizedGroupName(seed.name);
     let index = existingGroups.findIndex(
       (group, groupIndex) => !used.has(groupIndex) && group.id === seed.id,

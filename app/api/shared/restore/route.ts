@@ -23,13 +23,34 @@ export async function POST(req: NextRequest) {
     const current = await readSharedState();
     await createBackup(current.state, "before-restore");
 
+    // A backup restore must never bring back groups that were permanently
+    // deleted after the backup was taken: merge the current tombstones into
+    // the restored state and drop every tombstoned record from it.
+    const backupData = sanitizeSharedData(backup.data);
+    const deletedGroupIds = Array.from(
+      new Set([...backupData.deletedGroupIds, ...current.state.data.deletedGroupIds]),
+    );
+    const tombstoned = new Set(deletedGroupIds);
+    const restoredData = sanitizeSharedData({
+      ...backupData,
+      deletedGroupIds,
+      boxGroups: backupData.boxGroups.filter((group) => !tombstoned.has(group.id)),
+      boxConfigs: backupData.boxConfigs.filter((config) => !tombstoned.has(config.id)),
+      boxGroupMemberships: Object.fromEntries(
+        Object.entries(backupData.boxGroupMemberships).filter(([id]) => !tombstoned.has(id)),
+      ),
+      boxGames: Object.fromEntries(
+        Object.entries(backupData.boxGames).filter(([id]) => !tombstoned.has(id)),
+      ),
+    });
+
     const nextState = {
       ...backup,
       schemaVersion: 1,
       revision: current.state.revision + 1,
       updatedAt: Date.now(),
       updatedBy: "restore",
-      data: sanitizeSharedData(backup.data),
+      data: restoredData,
     };
     assertSharedPayloadSize(JSON.stringify(nextState));
 

@@ -22,10 +22,18 @@ import {
 } from "@/lib/participants";
 import { useLocalStorage } from "@/lib/hooks";
 import { useGroups } from "@/lib/use-groups";
+import { restoreAllHiddenGroups, useHiddenGroupIds } from "@/lib/hidden-groups";
+import {
+  filterVisibleParticipants,
+  participantHideKey,
+  restoreAllHiddenParticipants,
+  useHiddenParticipantKeys,
+} from "@/lib/hidden-participants";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { AdminGate } from "@/components/admin/AdminGate";
 import { Button } from "@/components/ui/Button";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { useToast } from "@/components/ui/Toast";
 import { BoxGroups } from "@/components/boxes/BoxGroups";
 import { BoxesList } from "@/components/boxes/BoxesList";
 import { BoxSetup } from "@/components/boxes/BoxSetup";
@@ -46,6 +54,7 @@ export default function BoxesPage() {
 }
 
 function BoxesPageContent() {
+  const toast = useToast();
   const { value: configs, setValue: setConfigs, hydrated } = useLocalStorage<BoxConfig[]>(
     STORAGE_KEYS.boxConfigs,
     [],
@@ -67,16 +76,34 @@ function BoxesPageContent() {
     loading: groupsLoading,
     error: groupsError,
     refresh: refreshGroups,
+    updateGroup,
   } = useGroups();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [stage, setStage] = useState<Stage>("list");
   const [confirmDelete, setConfirmDelete] = useState<BoxConfig | null>(null);
+  const hiddenIds = useHiddenGroupIds();
+  const hiddenParticipantKeys = useHiddenParticipantKeys();
 
   const config = useMemo(
     () => configs.find((c) => c.id === selectedId) ?? null,
     [configs, selectedId],
   );
 
+  // The game sees only participants that are not temporarily hidden; the
+  // stored config itself is never modified by a temporary deletion.
+  const playConfig = useMemo(() => {
+    if (!config) return null;
+    const hidden = new Set(hiddenParticipantKeys);
+    return {
+      ...config,
+      participants: config.participants.filter(
+        (name) => !hidden.has(participantHideKey(config.id, name)),
+      ),
+    };
+  }, [config, hiddenParticipantKeys]);
+
+  // Classification of group vs. manual configs always uses the FULL server
+  // list — temporarily hidden groups must not leak into the manual games list.
   const groupIds = useMemo(
     () => new Set(storedGroups.map((group) => group.id)),
     [storedGroups],
@@ -87,10 +114,12 @@ function BoxesPageContent() {
     [configs, groupIds],
   );
 
-  const displayGroups = useMemo(
-    () => storedGroups.map((record) => boxGroupFromRecord(record)),
-    [storedGroups],
-  );
+  const displayGroups = useMemo(() => {
+    const hidden = new Set(hiddenIds);
+    return storedGroups
+      .filter((record) => !hidden.has(record.id))
+      .map((record) => boxGroupFromRecord(record));
+  }, [storedGroups, hiddenIds]);
 
   const setGame = useCallback(
     (next: BoxGame | ((prev: BoxGame) => BoxGame)) => {
@@ -127,6 +156,12 @@ function BoxesPageContent() {
     const next = markSaved(target);
     setConfigs((prev) => prev.map((c) => (c.id === next.id ? next : c)));
     return next;
+  }
+
+  /** Fresh game built from a playable config, excluding temporarily hidden names. */
+  function playableGameFrom(playable: BoxConfig): BoxGame {
+    const participants = filterVisibleParticipants(playable.id, playable.participants);
+    return { ...createGame({ ...playable, participants }), status: "running" };
   }
 
   function handleOpenGroup(group: BoxGroup) {
@@ -174,7 +209,7 @@ function BoxesPageContent() {
         const existing = prev[id];
         // Editing the setup invalidates old progress, so start fresh.
         if (!existing || existing.updatedAt < playable.updatedAt || existing.configId !== id) {
-          return { ...prev, [id]: { ...createGame(playable), status: "running" } };
+          return { ...prev, [id]: playableGameFrom(playable) };
         }
         return prev;
       });
@@ -216,6 +251,10 @@ function BoxesPageContent() {
       setStage("list");
     }
     setConfirmDelete(null);
+    // Cancelling/deleting the game ends the session → restore hidden groups
+    // and temporarily hidden participant names.
+    restoreAllHiddenGroups();
+    restoreAllHiddenParticipants();
   }
 
   // Deep-link support:
@@ -330,7 +369,7 @@ function BoxesPageContent() {
             if (config.participants.length === 0) return;
             const playable = savedVersion(config);
             if (!game) {
-              setGames((prev) => ({ ...prev, [config.id]: { ...createGame(playable), status: "running" } }));
+              setGames((prev) => ({ ...prev, [config.id]: playableGameFrom(playable) }));
             }
             setStage("play");
           }}
@@ -351,13 +390,32 @@ function BoxesPageContent() {
           onChange={updateConfig}
           onPlay={() => {
             const playable = savedVersion(config);
-            setGames((prev) => ({ ...prev, [config.id]: { ...createGame(playable), status: "running" } }));
+            setGames((prev) => ({ ...prev, [config.id]: playableGameFrom(playable) }));
             setStage("play");
           }}
+          onGroupRosterChanged={
+            groupIds.has(config.id)
+              ? (remaining) => {
+                  const record = storedGroups.find((group) => group.id === config.id);
+                  if (!record) return;
+                  void updateGroup(record.id, {
+                    name: record.name,
+                    time: record.time,
+                    participants: remaining,
+                  }).catch((syncError) => {
+                    toast.error(
+                      syncError instanceof Error
+                        ? syncError.message
+                        : "Die Gruppe konnte nicht aktualisiert werden.",
+                    );
+                  });
+                }
+              : undefined
+          }
         />
       ) : game ? (
         <BoxPlay
-          config={config}
+          config={playConfig ?? config}
           game={game}
           setGame={setGame}
           onExit={() => setStage("setup")}

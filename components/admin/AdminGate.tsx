@@ -13,10 +13,13 @@ export function AdminGate({
   children,
   title,
   description,
+  showWelcome,
 }: {
   children: ReactNode;
   title?: string;
   description?: string;
+  /** Renders the animated welcome slideshow directly above the password form. */
+  showWelcome?: boolean;
 }) {
   const { authed, hydrated } = useAdminAuth();
 
@@ -29,7 +32,7 @@ export function AdminGate({
   }
 
   if (!authed) {
-    return <AdminLogin title={title} description={description} />;
+    return <AdminLogin title={title} description={description} showWelcome={showWelcome} />;
   }
 
   return <>{children}</>;

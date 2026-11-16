@@ -23,6 +23,8 @@ import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { GiftBox } from "@/components/GiftBox";
 import { useToast } from "@/components/ui/Toast";
+import { restoreAllHiddenGroups } from "@/lib/hidden-groups";
+import { restoreAllHiddenParticipants } from "@/lib/hidden-participants";
 import {
   allBoxesOpened,
   drawParticipant,
@@ -175,6 +177,15 @@ export function BoxPlay({
   const zeroBoxDrawCount = game.zeroBoxDrawCount ?? 0;
   const zeroBoxCompleteRound = game.zeroBoxRound ?? 1;
 
+  // The game is finished once every box has been opened → bring back any
+  // temporarily hidden groups and participant names for the next session.
+  useEffect(() => {
+    if (config.boxCount > 0 && exhausted) {
+      restoreAllHiddenGroups();
+      restoreAllHiddenParticipants();
+    }
+  }, [config.boxCount, exhausted]);
+
   const historyByLatest = useMemo(() => game.history.slice().reverse(), [game.history]);
 
   function handleStart() {
@@ -209,6 +220,10 @@ export function BoxPlay({
         setPreviewName(null);
         setDrawing(false);
         if (result.startedNewCycle) {
+          // A complete lottery round is finished → restore hidden groups
+          // and temporarily hidden participant names.
+          restoreAllHiddenGroups();
+          restoreAllHiddenParticipants();
           toast.toast("Neuer Durchlauf gestartet – alle kommen wieder dran.", "info");
         }
       }, 950);
@@ -270,6 +285,10 @@ export function BoxPlay({
   }
 
   function handleReset() {
+    // Resetting the game ends the current session → restore hidden groups
+    // and temporarily hidden participant names.
+    restoreAllHiddenGroups();
+    restoreAllHiddenParticipants();
     if (config.boxCount === 0) {
       setGame((prev) => ({
         ...resetGame(config),

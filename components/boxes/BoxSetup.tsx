@@ -7,8 +7,10 @@ import { Button } from "@/components/ui/Button";
 import { Card, CardBody, CardHeader } from "@/components/ui/Card";
 import { Field, Input, Select, Textarea } from "@/components/ui/Field";
 import { GiftBox } from "@/components/GiftBox";
+import { ParticipantDeleteDialog } from "@/components/ui/ParticipantDeleteDialog";
 import { useToast } from "@/components/ui/Toast";
 import { emptyBoxNumbers } from "@/lib/boxes";
+import { hideParticipant, participantHideKey, useHiddenParticipantKeys } from "@/lib/hidden-participants";
 import { normalizeNames, parseBoxList, parseNameList } from "@/lib/randomization";
 import { uid } from "@/lib/storage";
 
@@ -68,17 +70,38 @@ export function BoxSetup({
   config,
   onChange,
   onPlay,
+  onGroupRosterChanged,
 }: {
   config: BoxConfig;
   onChange: (next: BoxConfig) => void;
   onPlay: () => void;
+  /**
+   * Called after a structural roster change (add or permanent delete) so
+   * group-linked configs can sync the shared group record — the record is
+   * the source of truth for memberships and would otherwise strip new
+   * member ids during shared-state sanitization.
+   */
+  onGroupRosterChanged?: (participants: string[]) => void;
 }) {
   const toast = useToast();
   const [pasteText, setPasteText] = useState("");
   const [pasteBoxes, setPasteBoxes] = useState("");
   const [newName, setNewName] = useState("");
+  const [participantChoice, setParticipantChoice] = useState<{
+    index: number;
+    name: string;
+  } | null>(null);
+  const hiddenParticipantKeys = useHiddenParticipantKeys();
   /** Entries trimmed by a box-count decrease, so changing the count back restores them. */
   const spareSlots = useRef<Record<number, BoxContent>>({});
+
+  const hiddenParticipantSet = new Set(hiddenParticipantKeys);
+  const visibleNameEntries = config.participants
+    .map((name, index) => ({ name, index }))
+    .filter(
+      (entry) => !hiddenParticipantSet.has(participantHideKey(config.id, entry.name)),
+    );
+  const hiddenNameCount = config.participants.length - visibleNameEntries.length;
 
   // Keep the stored contents in 1:1 sync with the box count (also fixes
   // older configs whose content pool had a different size).
@@ -161,6 +184,10 @@ export function BoxSetup({
     }
     const merged = normalizeNames([...config.participants, ...parsed]);
     patch({ participants: merged });
+    if (merged.length !== config.participants.length ||
+        merged.some((name, index) => name !== config.participants[index])) {
+      onGroupRosterChanged?.(merged);
+    }
     setPasteText("");
     toast.success(`${merged.length - config.participants.length} Teilnehmende hinzugefügt.`);
   }
@@ -173,6 +200,7 @@ export function BoxSetup({
       return;
     }
     patch({ participants: [...config.participants, name] });
+    onGroupRosterChanged?.([...config.participants, name]);
     setNewName("");
   }
 
@@ -182,8 +210,25 @@ export function BoxSetup({
     patch({ participants: next });
   }
 
-  function removeParticipant(index: number) {
-    patch({ participants: config.participants.filter((_, i) => i !== index) });
+  function confirmPermanentParticipantDelete() {
+    if (!participantChoice) return;
+    const { index, name } = participantChoice;
+    const remaining = config.participants.filter(
+      (_, entryIndex) => entryIndex !== index,
+    );
+    setParticipantChoice(null);
+    patch({ participants: remaining });
+    onGroupRosterChanged?.(remaining);
+    toast.success(`„${name}“ endgültig gelöscht.`);
+  }
+
+  function confirmTemporaryParticipantHide() {
+    if (!participantChoice) return;
+    hideParticipant(config.id, participantChoice.name);
+    setParticipantChoice(null);
+    toast.success(
+      "Name vorübergehend ausgeblendet – er kehrt beim Spielende automatisch zurück.",
+    );
   }
 
   function addSampleContents() {
@@ -269,7 +314,11 @@ export function BoxSetup({
         <Card>
           <CardHeader
             title="Teilnehmende"
-            subtitle={`${config.participants.length} Name(n) in der Ziehung.`}
+            subtitle={
+              hiddenNameCount > 0
+                ? `${visibleNameEntries.length} sichtbar, ${hiddenNameCount} temporär ausgeblendet.`
+                : `${config.participants.length} Name(n) in der Ziehung.`
+            }
             icon={<Users className="h-5 w-5" />}
           />
           <CardBody className="space-y-4">
@@ -311,20 +360,26 @@ export function BoxSetup({
               <p className="rounded-xl border border-dashed border-gray-300 bg-gray-50 px-4 py-6 text-center text-sm text-gray-400">
                 Noch keine Teilnehmenden. Füge mindestens einen Namen hinzu, um zu ziehen.
               </p>
+            ) : visibleNameEntries.length === 0 ? (
+              <p className="rounded-xl border border-dashed border-gray-300 bg-gray-50 px-4 py-6 text-center text-sm text-gray-400">
+                Alle Namen sind vorübergehend ausgeblendet.
+              </p>
             ) : (
               <ul className="grid gap-2 sm:grid-cols-2">
-                {config.participants.map((name, index) => (
-                  <li key={`${name}-${index}`} className="flex items-center gap-2">
+                {visibleNameEntries.map((entry) => (
+                  <li key={`${entry.name}-${entry.index}`} className="flex items-center gap-2">
                     <Input
-                      value={name}
-                      onChange={(e) => renameParticipant(index, e.target.value)}
+                      value={entry.name}
+                      onChange={(e) => renameParticipant(entry.index, e.target.value)}
                       className="h-9"
                     />
                     <Button
                       variant="ghost"
                       size="icon"
-                      onClick={() => removeParticipant(index)}
-                      aria-label={`${name} entfernen`}
+                      onClick={() =>
+                        setParticipantChoice({ index: entry.index, name: entry.name })
+                      }
+                      aria-label={`${entry.name} entfernen`}
                       className="text-gray-400 hover:text-brand-600"
                     >
                       <X className="h-4 w-4" />
@@ -489,6 +544,14 @@ export function BoxSetup({
             : "Dieses Spiel ist ein Entwurf und läuft nach 24 Stunden ohne Änderungen ab. Nutze „Spiel speichern“, um es dauerhaft zu behalten."}
         </p>
       </div>
+
+      <ParticipantDeleteDialog
+        open={!!participantChoice}
+        name={participantChoice?.name ?? ""}
+        onClose={() => setParticipantChoice(null)}
+        onConfirmPermanent={confirmPermanentParticipantDelete}
+        onConfirmTemporary={confirmTemporaryParticipantHide}
+      />
     </div>
   );
 }

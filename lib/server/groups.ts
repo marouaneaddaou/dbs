@@ -1,11 +1,12 @@
 import type { SharedData } from "@/lib/shared/schema";
-import { assertSharedPayloadSize, sanitizeSharedData } from "@/lib/shared/schema";
+import { assertSharedPayloadSize, sanitizeDeletedGroupIds, sanitizeSharedData } from "@/lib/shared/schema";
 import { readSharedState, writeSharedState, type SharedStateResult } from "@/lib/server/shared-storage";
 import { GROUP_SEED_VERSION } from "@/lib/group-seed";
 import { migrateGroupSeeds } from "@/lib/group-migration";
 import { boxGroupLabel } from "@/lib/box-groups";
 import { membershipIdsForNames, registerParticipantNames } from "@/lib/participants";
-import type { GroupInput } from "@/lib/groups";
+import { generateGroupId, type GroupInput } from "@/lib/groups";
+import type { BoxGroupRecord } from "@/types/participants";
 
 export class GroupNotFoundError extends Error {
   constructor() {
@@ -92,6 +93,41 @@ export async function ensureGroupsMigrated(): Promise<SharedStateResult> {
   return result.state;
 }
 
+export async function createGroup(input: GroupInput): Promise<MutationResult> {
+  const initial = await readSharedState();
+  return mutateGroups(
+    initial,
+    (draft) => {
+      const now = Date.now();
+      const data = migrate(draft, now);
+      const id = generateGroupId(data.boxGroups.map((group) => group.id));
+      const participants = registerParticipantNames(
+        data.boxParticipants,
+        input.participants,
+        now,
+      );
+      const group: BoxGroupRecord = {
+        id,
+        name: input.name,
+        time: input.time,
+        participants: [...input.participants],
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      data.boxGroups = [...data.boxGroups, group];
+      data.boxParticipants = participants;
+      data.boxGroupMemberships = {
+        ...data.boxGroupMemberships,
+        [id]: membershipIdsForNames(participants, input.participants),
+      };
+      data.boxGroupSeedVersion = Math.max(data.boxGroupSeedVersion, GROUP_SEED_VERSION);
+      return { changed: true, data, groupId: id };
+    },
+    "groups",
+  );
+}
+
 export async function updateGroup(id: string, input: GroupInput): Promise<MutationResult> {
   const initial = await readSharedState();
   return mutateGroups(
@@ -161,6 +197,9 @@ export async function deleteGroup(id: string): Promise<MutationResult> {
         delete games[id];
         data.boxGames = games;
       }
+      // Record a tombstone so seed migration, backup restore or a lost seed
+      // version can NEVER resurrect this group automatically.
+      data.deletedGroupIds = sanitizeDeletedGroupIds([...data.deletedGroupIds, id]);
       data.boxGroupSeedVersion = Math.max(data.boxGroupSeedVersion, GROUP_SEED_VERSION);
       return { changed: true, data, groupId: id };
     },

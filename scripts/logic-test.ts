@@ -1,7 +1,7 @@
 import assert from "node:assert";
 import { createGame, startGame, drawParticipant, openBox, repeatRound, resetGame, remainingThisCycle, emptyBoxNumbers } from "../lib/boxes";
 import { buildContentsOrder, parseBoxList } from "../lib/randomization";
-import type { BoxConfig, BoxContent } from "../types/boxes";
+import type { BoxConfig, BoxContent, BoxGame } from "../types/boxes";
 import { castVote, computeResults, createEmptyRoom, isVotingOpen, validateBallot } from "../lib/voting";
 import type { VotingRoom, VotingRoomRecord } from "../types/voting";
 import { computeScores, pointsForAnswer, createEmptyRoom as createQuizRoom, validateRoom, buildHistoryEntry, addHistoryEntry, removeQuizHistory, formatTotalTime, QUIZ_HISTORY_LIMIT, flattenQuizResults, rankQuizResults, scorePercent, summarizeQuizResults, hardestQuestions, buildQuizShareUrl, buildRoomShareUrl, buildWhatsAppShareUrl, isSharedRoomMissing, maxPointsFor } from "../lib/quiz";
@@ -15,8 +15,20 @@ import {
   registerParticipantNames,
   syncParticipantDataForConfig,
 } from "../lib/participants";
-import { createEmptySharedData, sanitizeSharedData } from "../lib/shared/schema";
+import { createEmptySharedData, mergeSharedData, sanitizeDeletedGroupIds, sanitizeSharedData } from "../lib/shared/schema";
+import { deriveKeySets, mergeSharedDataWithLocal, type SharedKeySets } from "../lib/shared/merge";
+import { generateGroupId } from "../lib/groups";
 import { createAdminSessionToken, getAdminPassword, verifyAdminSessionToken } from "../lib/server/admin-auth";
+import {
+  DRAFT_SCOPE,
+  filterVisibleParticipants,
+  getHiddenParticipantKeys,
+  hideParticipant,
+  isParticipantHidden,
+  participantHideKey,
+  restoreAllHiddenParticipants,
+  restoreParticipant,
+} from "../lib/hidden-participants";
 
 const BOX_GROUPS: BoxGroup[] = GROUP_SEEDS.map((seed) => ({
   id: seed.id,
@@ -968,5 +980,331 @@ console.log("Admin authentication: password source + session tokens");
   if (savedAuthSecret === undefined) delete process.env.AUTH_SECRET;
   else process.env.AUTH_SECRET = savedAuthSecret;
 }
+
+console.log("Group management: create + permanent deletion tombstones");
+ok("tombstoned seed groups are never re-seeded, even when the seed version was lost", () => {
+  const state = sanitizeSharedData({
+    ...createEmptySharedData(),
+    boxGroupSeedVersion: 0,
+    deletedGroupIds: ["group-a-1000"],
+  });
+  const migrated = migrateGroupSeeds(state, 1000);
+  assert.equal(migrated.changed, true, "migration still completes and bumps the version");
+  const ids = migrated.data.boxGroups.map((group) => group.id);
+  assert.equal(ids.includes("group-a-1000"), false, "permanently deleted seed stays deleted");
+  assert.equal(ids.length, GROUP_SEEDS.length - 1, "all other seeds are created");
+  assert.equal(migrated.data.boxGroupSeedVersion, 1);
+
+  const second = migrateGroupSeeds(migrated.data, 2000);
+  assert.equal(second.changed, false, "completed migration is idempotent");
+});
+
+ok("a tombstoned seed is not resurrected by name matching either", () => {
+  const state = sanitizeSharedData({
+    ...createEmptySharedData(),
+    boxGroupSeedVersion: 0,
+    deletedGroupIds: ["group-a-1000"],
+    boxGroups: [
+      {
+        id: "custom-recreated",
+        name: "Gruppe A",
+        time: "10:00 Uhr",
+        participants: ["Adam"],
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ],
+  });
+  const migrated = migrateGroupSeeds(state, 1000);
+  const ids = migrated.data.boxGroups.map((group) => group.id);
+  assert.equal(ids.includes("group-a-1000"), false, "tombstoned id is never recreated");
+  assert.equal(ids.includes("custom-recreated"), true, "the custom group with the same name survives");
+});
+
+ok("simulated delete + fresh/empty state + automatic init never brings the group back", () => {
+  const seeded = migrateGroupSeeds(sanitizeSharedData(createEmptySharedData()), 1000).data;
+  assert.equal(seeded.boxGroups.length, GROUP_SEEDS.length);
+
+  // Permanent deletion: remove the record AND record its tombstone.
+  const deletedId = seeded.boxGroups[0].id;
+  const afterDelete = sanitizeSharedData({
+    ...seeded,
+    boxGroups: seeded.boxGroups.filter((group) => group.id !== deletedId),
+    deletedGroupIds: [...seeded.deletedGroupIds, deletedId],
+  });
+
+  // Worst case: seed version lost (corrupt/missing state file, old backup…).
+  const resetVersion = sanitizeSharedData({ ...afterDelete, boxGroupSeedVersion: 0 });
+  const reseeded = migrateGroupSeeds(resetVersion, 3000);
+  assert.equal(
+    reseeded.data.boxGroups.some((group) => group.id === deletedId),
+    false,
+    "automatic initialization skips the permanently deleted group",
+  );
+  assert.equal(reseeded.data.boxGroups.length, GROUP_SEEDS.length - 1);
+});
+
+ok("sanitizeSharedData cleans and caps deletion tombstones", () => {
+  const state = sanitizeSharedData({
+    ...createEmptySharedData(),
+    deletedGroupIds: [" group-a ", "group-a", "", 42, null, "group-b"],
+  });
+  assert.deepEqual(state.deletedGroupIds, ["group-a", "group-b"]);
+  assert.deepEqual(
+    sanitizeDeletedGroupIds(undefined),
+    [],
+    "states without tombstones (old files) sanitize to an empty list",
+  );
+  assert.equal(
+    sanitizeSharedData(createEmptySharedData()).deletedGroupIds.length,
+    0,
+    "missing field never breaks the schema",
+  );
+});
+
+ok("shared-state merges never drop deletion tombstones", () => {
+  const base = sanitizeSharedData({ ...createEmptySharedData(), deletedGroupIds: ["group-c-1600"] });
+  const incoming = sanitizeSharedData(createEmptySharedData());
+  assert.deepEqual(mergeSharedData(base, incoming).deletedGroupIds, ["group-c-1600"]);
+});
+
+ok("generateGroupId produces unique, non-colliding group ids", () => {
+  const first = generateGroupId(["group-a-1000"]);
+  assert.equal(first.startsWith("group-custom-"), true);
+  assert.equal(first.includes("group-a-1000"), false);
+  const second = generateGroupId([first]);
+  assert.notEqual(first, second, "a new id never collides with an existing group");
+});
+
+/* ------------------------------------------------------------------ */
+console.log("Shared sync merge: dirty pulls never wipe data");
+/* ------------------------------------------------------------------ */
+
+function fixtureConfig(id: string, updatedAt: number): BoxConfig {
+  return {
+    id,
+    name: `Config ${id}`,
+    boxCount: 2,
+    participants: ["Ada"],
+    contents: [],
+    createdAt: updatedAt,
+    updatedAt,
+    saveState: "saved",
+    savedAt: updatedAt,
+    draftUpdatedAt: null,
+  } as BoxConfig;
+}
+
+function fixtureGame(configId: string, updatedAt: number): BoxGame {
+  return { configId, status: "running", updatedAt, openedBoxes: [], history: [], currentParticipant: null, cycle: [], startedAt: updatedAt, lastDrawAt: null, participants: ["Ada"], boxCount: 2 } as unknown as BoxGame;
+}
+
+const EMPTY_KEYS: SharedKeySets = deriveKeySets(createEmptySharedData());
+
+function keysWith(configIds: string[], gameIds: string[] = [], membershipIds: string[] = []): SharedKeySets {
+  return { ...EMPTY_KEYS, boxConfigs: configIds, boxGames: gameIds, boxGroupMemberships: membershipIds };
+}
+
+ok("dirty pull repairs an empty local snapshot from remote", () => {
+  const local = createEmptySharedData();
+  const remote = {
+    ...createEmptySharedData(),
+    boxConfigs: [fixtureConfig("cfg-a", 100)],
+    boxGames: { "cfg-a": fixtureGame("cfg-a", 100) },
+  };
+  const merged = mergeSharedDataWithLocal(EMPTY_KEYS, local, remote);
+  assert.deepEqual(merged.boxConfigs.map((c) => c.id), ["cfg-a"]);
+  assert.deepEqual(Object.keys(merged.boxGames), ["cfg-a"]);
+});
+
+ok("pending local edits survive a dirty pull", () => {
+  const local = { ...createEmptySharedData(), boxConfigs: [fixtureConfig("cfg-new", 500)] };
+  const remote = { ...createEmptySharedData(), boxConfigs: [fixtureConfig("cfg-a", 100)] };
+  const merged = mergeSharedDataWithLocal(EMPTY_KEYS, local, remote);
+  assert.deepEqual(merged.boxConfigs.map((c) => c.id).sort(), ["cfg-a", "cfg-new"]);
+});
+
+ok("local deletions are not resurrected by a dirty pull", () => {
+  const baseKeys = keysWith(["cfg-a"], ["cfg-a"], ["cfg-a"]);
+  const local = createEmptySharedData();
+  const remote = {
+    ...createEmptySharedData(),
+    boxConfigs: [fixtureConfig("cfg-a", 100)],
+    boxGames: { "cfg-a": fixtureGame("cfg-a", 100) },
+    boxGroupMemberships: { "cfg-a": ["ada"] },
+  };
+  const merged = mergeSharedDataWithLocal(baseKeys, local, remote);
+  assert.equal(merged.boxConfigs.length, 0, "config deleted locally stays deleted");
+  assert.deepEqual(Object.keys(merged.boxGames), []);
+  assert.deepEqual(merged.boxGroupMemberships, {});
+  const gameDeleted = mergeSharedDataWithLocal(
+    keysWith([], ["cfg-a"], []),
+    createEmptySharedData(),
+    remote,
+  );
+  assert.deepEqual(Object.keys(gameDeleted.boxGames), [], "a game deleted locally is not restored");
+});
+
+ok("conflicting entries resolve to the newer version", () => {
+  const older = fixtureConfig("cfg-a", 100);
+  const newer = fixtureConfig("cfg-a", 200);
+  const baseKeys = keysWith(["cfg-a"]);
+  const localNewer = { ...createEmptySharedData(), boxConfigs: [newer] };
+  const localOlder = { ...createEmptySharedData(), boxConfigs: [older] };
+  assert.equal(mergeSharedDataWithLocal(baseKeys, localNewer, localOlder).boxConfigs[0].updatedAt, 200, "newer local copy wins");
+  assert.equal(mergeSharedDataWithLocal(baseKeys, localOlder, localNewer).boxConfigs[0].updatedAt, 200, "newer remote copy wins");
+  const gameLocal = { ...createEmptySharedData(), boxGames: { "cfg-a": fixtureGame("cfg-a", 300) } };
+  const gameRemote = { ...createEmptySharedData(), boxGames: { "cfg-a": fixtureGame("cfg-a", 200) } };
+  assert.equal(mergeSharedDataWithLocal(EMPTY_KEYS, gameLocal, gameRemote).boxGames["cfg-a"].updatedAt, 300, "newer local game progress is kept");
+  const gameBase = keysWith([], ["cfg-a"]);
+  assert.equal(
+    mergeSharedDataWithLocal(gameBase, gameLocal, gameRemote).boxGames["cfg-a"].updatedAt,
+    300,
+    "newer local game progress is kept against the persisted base too",
+  );
+});
+
+ok("quiz history merges runs by id without duplicates", () => {
+  const run1 = { id: "run-1", roomCode: "QUIZ1", title: "Quiz", finishedAt: 1000, questionCount: 1, playerCount: 1, players: [], scores: [], responses: [] } as any;
+  const run2 = { ...run1, id: "run-2", finishedAt: 2000 } as any;
+  const local = { ...createEmptySharedData(), quizHistory: { QUIZ1: [run1] } };
+  const remote = { ...createEmptySharedData(), quizHistory: { QUIZ1: [run1, run2] } };
+  const merged = mergeSharedDataWithLocal(EMPTY_KEYS, local, remote);
+  assert.deepEqual(merged.quizHistory.QUIZ1.map((r) => r.id), ["run-2", "run-1"]);
+  const clearedLocal = { ...createEmptySharedData(), quizHistory: {} };
+  const baseWithHistory = { ...EMPTY_KEYS, quizHistory: ["QUIZ1"] };
+  assert.deepEqual(
+    mergeSharedDataWithLocal(baseWithHistory, clearedLocal, remote).quizHistory,
+    {},
+    "history cleared locally stays cleared",
+  );
+});
+
+ok("group memberships keep local additions and adopt remote-only keys", () => {
+  const baseKeys = keysWith([], [], ["cfg-a"]);
+  const local = { ...createEmptySharedData(), boxGroupMemberships: { "cfg-a": ["ada", "bob"] } };
+  const remote = { ...createEmptySharedData(), boxGroupMemberships: { "cfg-a": ["ada"], "cfg-b": ["eve"] } };
+  const merged = mergeSharedDataWithLocal(baseKeys, local, remote);
+  assert.deepEqual(merged.boxGroupMemberships["cfg-a"], ["ada", "bob"], "local membership additions win");
+  assert.deepEqual(merged.boxGroupMemberships["cfg-b"], ["eve"], "remote-only memberships are adopted");
+});
+
+ok("a deletion made before the pull started is detected via the persisted base", () => {
+  const remote = { ...createEmptySharedData(), boxConfigs: [fixtureConfig("cfg-x", 100)] };
+  const deletedLocally = createEmptySharedData();
+  const persistedBase = keysWith(["cfg-x"]);
+  const merged = mergeSharedDataWithLocal(persistedBase, deletedLocally, remote);
+  assert.equal(
+    merged.boxConfigs.length,
+    0,
+    "base from the last sync still marks the entry as locally deleted",
+  );
+});
+
+console.log("Hidden participants: session-scoped temporary deletion");
+
+// Minimal browser shim so the session store can run inside Node. The module
+// was imported while `window` was undefined (only its cross-tab listener is
+// skipped); every store function checks `typeof window` at call time.
+function memoryStorage(): Storage {
+  const map = new Map<string, string>();
+  return {
+    get length() {
+      return map.size;
+    },
+    clear: () => map.clear(),
+    getItem: (key: string) => map.get(key) ?? null,
+    key: (index: number) => Array.from(map.keys())[index] ?? null,
+    removeItem: (key: string) => {
+      map.delete(key);
+    },
+    setItem: (key: string, value: string) => {
+      map.set(key, value);
+    },
+  };
+}
+const windowShim = {
+  sessionStorage: memoryStorage(),
+  localStorage: memoryStorage(),
+  addEventListener: () => undefined,
+  removeEventListener: () => undefined,
+} as unknown as Window & typeof globalThis;
+const globalWithWindow = globalThis as { window?: Window & typeof globalThis };
+globalWithWindow.window = windowShim;
+
+ok("participant hide keys are normalized and scope-specific", () => {
+  assert.equal(
+    participantHideKey("g1", "Max Mustermann"),
+    participantHideKey("g1", "  max mustermann  "),
+    "keys trim and lowercase the name",
+  );
+  assert.notEqual(participantHideKey("g1", "Max"), participantHideKey("g2", "Max"));
+  assert.equal(participantHideKey("", "Max"), participantHideKey(DRAFT_SCOPE, "Max"));
+  assert.equal(participantHideKey("  ", "Max"), participantHideKey(DRAFT_SCOPE, "Max"));
+});
+
+ok("hiding a name removes it only inside its own scope", () => {
+  hideParticipant("cfg-a", "Anna Example");
+  assert.ok(isParticipantHidden("cfg-a", "anna example"), "hidden in its scope");
+  assert.ok(!isParticipantHidden("cfg-b", "Anna Example"), "other scopes unaffected");
+  assert.deepEqual(
+    filterVisibleParticipants("cfg-a", ["Anna Example", "Ben Example"]),
+    ["Ben Example"],
+    "filter drops the hidden name in scope",
+  );
+  assert.deepEqual(
+    filterVisibleParticipants("cfg-b", ["Anna Example", "Ben Example"]),
+    ["Anna Example", "Ben Example"],
+    "other scopes see the full list",
+  );
+  assert.deepEqual(
+    filterVisibleParticipants("cfg-a", ["Ben Example", "Anna Example", "Cid Example"]),
+    ["Ben Example", "Cid Example"],
+    "visible order is preserved",
+  );
+});
+
+ok("hides persist in the session store and survive filter calls", () => {
+  assert.ok(getHiddenParticipantKeys().some((key) => key.startsWith("cfg-a\u241f")));
+  assert.ok(
+    participantHideKey("cfg-a", "Anna Example") in
+      Object.fromEntries(
+        getHiddenParticipantKeys().map((key) => [key, true] as const),
+      ),
+    "stored key matches participantHideKey",
+  );
+});
+
+ok("restoreParticipant brings back exactly one name", () => {
+  hideParticipant("cfg-a", "Ben Example");
+  assert.ok(isParticipantHidden("cfg-a", "Ben Example"));
+  restoreParticipant("cfg-a", "Ben Example");
+  assert.ok(!isParticipantHidden("cfg-a", "Ben Example"), "restored");
+  assert.ok(isParticipantHidden("cfg-a", "Anna Example"), "other hide stays");
+  assert.deepEqual(
+    filterVisibleParticipants("cfg-a", ["Anna Example", "Ben Example"]),
+    ["Ben Example"],
+  );
+});
+
+ok("restoreAllHiddenParticipants clears every scope at game end", () => {
+  restoreAllHiddenParticipants();
+  assert.deepEqual(getHiddenParticipantKeys(), []);
+  assert.ok(!isParticipantHidden("cfg-a", "Anna Example"));
+  assert.ok(!isParticipantHidden("cfg-b", "Anna Example"));
+  assert.deepEqual(
+    filterVisibleParticipants("cfg-a", ["Anna Example", "Ben Example"]),
+    ["Anna Example", "Ben Example"],
+  );
+});
+
+ok("empty names are ignored by the store", () => {
+  hideParticipant("cfg-a", "   ");
+  assert.deepEqual(getHiddenParticipantKeys(), []);
+  hideParticipant("cfg-a", "");
+  assert.deepEqual(getHiddenParticipantKeys(), []);
+});
+
+Reflect.deleteProperty(globalWithWindow, "window");
 
 console.log(`\nAll ${passed} logic checks passed.`);

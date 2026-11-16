@@ -13,8 +13,11 @@
     "test:e2e:boxes": "tsx scripts/e2e-boxes.ts",
     "test:e2e:groups": "tsx scripts/e2e-box-groups.ts",
     "test:e2e:participants": "tsx scripts/e2e-participants.ts",
+    "test:e2e:participant-delete": "tsx scripts/e2e-participant-delete.ts",
+    "test:e2e:welcome": "tsx scripts/e2e-welcome.ts",
     "test:e2e:modifier": "tsx scripts/e2e-modifier.ts",
-    "test:e2e:admin": "tsx scripts/e2e-admin-auth.ts"
+    "test:e2e:admin": "tsx scripts/e2e-admin-auth.ts",
+    "test:e2e:groups-manage": "tsx scripts/e2e-groups-manage.ts"
   },
   "dependencies": {
     "@vercel/blob": "^2.8.2",

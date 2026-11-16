@@ -4,11 +4,26 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { readJSON, writeJSON } from "@/lib/storage";
 import { useAdminAuth } from "@/lib/admin-auth";
 import { SHARED_SYNC_EVENT, apiGet, apiPut, applySharedDataToLocal, collectLocalSharedData, type SharedSyncState } from "@/lib/shared/client-sync";
+import { deriveKeySets, mergeSharedDataWithLocal, type SharedKeySets } from "@/lib/shared/merge";
+import type { SharedData } from "@/lib/shared/schema";
 
 const POLL_INTERVAL = 10000;
 const PUSH_DEBOUNCE = 500;
 const MAX_PUSH_RETRY = 10000;
 const PENDING_SYNC_KEY = "dbs_shared_pending_v1";
+const MERGE_BASE_KEY = "dbs_shared_sync_base_v1";
+
+const MERGE_BASE_FIELDS = [
+  "boxConfigs",
+  "boxGames",
+  "boxParticipants",
+  "boxGroupMemberships",
+  "boxGroups",
+  "votingRooms",
+  "quizRooms",
+  "quizSessions",
+  "quizHistory",
+] as const;
 
 function persistPendingSync(pending: boolean): void {
   if (typeof window === "undefined") return;
@@ -26,6 +41,37 @@ function readPendingSync(): boolean {
     return window.localStorage.getItem(PENDING_SYNC_KEY) === "1";
   } catch {
     return false;
+  }
+}
+
+/**
+ * Persist the key sets of the last successfully synchronized state. This is the
+ * common ancestor a dirty three-way merge compares against, so that entries
+ * deleted locally (even before the pull started) are never resurrected while
+ * remote-only entries are still adopted. Written with raw setItem so it does
+ * not fire `dbs-storage-written` (which would mark the state dirty again).
+ */
+function saveMergeBase(data: SharedData): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(MERGE_BASE_KEY, JSON.stringify(deriveKeySets(data)));
+  } catch {
+    /* ignore */
+  }
+}
+
+function readMergeBase(): SharedKeySets | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(MERGE_BASE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return null;
+    const valid = MERGE_BASE_FIELDS.every((field) => Array.isArray((parsed as any)[field]));
+    if (!valid) return null;
+    return parsed as SharedKeySets;
+  } catch {
+    return null;
   }
 }
 
@@ -86,6 +132,11 @@ export function useSharedSync() {
         retryRef.current = 0;
         const stillDirty = writeVersionRef.current !== version;
         markDirty(stillDirty);
+        if (!stillDirty) {
+          // Local now matches what the server accepted: this is the next
+          // three-way merge ancestor.
+          saveMergeBase(collectLocalSharedData(readJSON));
+        }
         setState((s) => ({
           ...s,
           syncing: false,
@@ -117,17 +168,39 @@ export function useSharedSync() {
   const pull = useCallback(async (force = false) => {
     if (!authed || pushingRef.current) return;
     try {
+      // Common ancestor for the three-way merge: the persisted key sets from
+      // the last successful sync (covers deletions made before this pull even
+      // started), falling back to a pre-fetch snapshot for first runs. The
+      // pre-fetch fallback alone is not enough — a deletion right before the
+      // pull would already be missing from it and could get resurrected.
+      const baseKeys = readMergeBase() ?? deriveKeySets(collectLocalSharedData(readJSON));
       const res = await apiGet();
-      if (!force && (dirtyRef.current || pushingRef.current)) {
+      if (!force && pushingRef.current) {
+        // A push went out while we were fetching; its response owns the
+        // revision and the next pull will see the post-push state.
         schedulePushRef.current(0);
         return;
       }
-      if (force) markDirty(false);
       etagRef.current = res.etag;
       revisionRef.current = res.state.revision;
       applyingRemoteRef.current = true;
       try {
-        applySharedDataToLocal(res.state.data, writeJSON);
+        if (force || !dirtyRef.current) {
+          // Clean pull (or explicit force): remote wins wholesale.
+          applySharedDataToLocal(res.state.data, writeJSON);
+          if (force) markDirty(false);
+          saveMergeBase(res.state.data);
+        } else {
+          // Dirty pull: never clobber pending local edits and never drop
+          // remote entries — merge the three states before writing.
+          const localNow = collectLocalSharedData(readJSON);
+          const merged = mergeSharedDataWithLocal(baseKeys, localNow, res.state.data);
+          applySharedDataToLocal(merged, writeJSON);
+          // The merged view becomes the next ancestor (it reflects local
+          // deletions correctly; local-only entries will be replaced by this
+          // key set on the next successful push anyway).
+          saveMergeBase(merged);
+        }
       } finally {
         applyingRemoteRef.current = false;
       }
@@ -142,6 +215,7 @@ export function useSharedSync() {
         lastSyncedAt: Date.now(),
       }));
       if (typeof window !== "undefined") window.dispatchEvent(new Event(SHARED_SYNC_EVENT));
+      if (!force && dirtyRef.current) schedulePushRef.current(0);
     } catch (e: any) {
       if (e?.message === "unauthorized") {
         setState((s) => ({ ...s, enabled: false }));
@@ -176,8 +250,10 @@ export function useSharedSync() {
     }
     dirtyRef.current = readPendingSync();
     setState((s) => ({ ...s, enabled: true }));
-    if (dirtyRef.current) schedulePush(0);
-    else pull();
+    // Always pull first, even when local changes are pending: the pull merges
+    // remote state into local storage and then schedules the push, so a stale
+    // or empty local snapshot can never be pushed as the whole truth.
+    void pull();
     timerRef.current = setInterval(pull, POLL_INTERVAL);
     const onFocus = () => pull();
     const onVis = () => { if (document.visibilityState === "visible") pull(); };
