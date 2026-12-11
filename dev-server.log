@@ -8,3 +8,76 @@
    - Environments: .env.local
 
  ✓ Starting...
+ ✓ Ready in 12.9s
+<w> [webpack.cache.PackFileCacheStrategy] Caching failed for pack: Error: EPERM: operation not permitted, rename 'C:\Users\dell\Downloads\dbs_dbs\.next\cache\webpack\client-development\1.pack.gz_' -> 'C:\Users\dell\Downloads\dbs_dbs\.next\cache\webpack\client-development\1.pack.gz'
+ ○ Compiling /admin ...
+ ✓ Compiled /admin in 29.3s (834 modules)
+ GET /admin/ 200 in 378ms
+ ○ Compiling /api/admin/login ...
+ ✓ Compiled /api/admin/login in 2.1s (846 modules)
+ POST /api/admin/login/ 401 in 2757ms
+ POST /api/admin/login/ 200 in 59ms
+ GET /admin/ 200 in 1940ms
+ ○ Compiling /api/admin/session ...
+<w> [webpack.cache.PackFileCacheStrategy] Caching failed for pack: Error: EPERM: operation not permitted, rename 'C:\Users\dell\Downloads\dbs_dbs\.next\cache\webpack\client-development\1.pack.gz_' -> 'C:\Users\dell\Downloads\dbs_dbs\.next\cache\webpack\client-development\1.pack.gz'
+ ✓ Compiled /api/admin/session in 9.9s (834 modules)
+ GET /api/admin/session/ 200 in 10840ms
+ GET /api/admin/session/ 200 in 10839ms
+ GET /api/admin/session/ 200 in 10918ms
+ GET /admin/ 200 in 2195ms
+ GET /api/admin/session/ 200 in 210ms
+ GET /api/admin/session/ 200 in 292ms
+ GET /api/admin/session/ 200 in 292ms
+ POST /api/admin/login/ 200 in 308ms
+ GET /api/admin/session/ 200 in 269ms
+ GET /api/admin/session/ 200 in 371ms
+ GET /api/admin/session/ 200 in 370ms
+ ○ Compiling /api/shared ...
+ ✓ Compiled /api/shared in 21s (1125 modules)
+ GET /admin/ 200 in 12832ms
+ GET /api/admin/session/ 200 in 754ms
+ GET /api/admin/session/ 200 in 746ms
+ GET /api/admin/session/ 200 in 744ms
+ POST /api/admin/login/ 200 in 512ms
+ GET /api/admin/session/ 200 in 230ms
+ GET /api/admin/session/ 200 in 398ms
+ GET /api/admin/session/ 200 in 396ms
+ GET /api/shared/ 200 in 410ms
+ GET /api/groups/ 200 in 402ms
+ GET /api/groups/ 200 in 414ms
+ GET /admin/ 200 in 1367ms
+ GET /api/admin/session/ 200 in 329ms
+ GET /api/admin/session/ 200 in 509ms
+ GET /api/admin/session/ 200 in 488ms
+ GET /admin/ 200 in 1328ms
+ GET /api/admin/session/ 200 in 267ms
+ GET /api/admin/session/ 200 in 410ms
+ GET /api/admin/session/ 200 in 406ms
+ POST /api/admin/login/ 401 in 284ms
+ POST /api/admin/login/ 200 in 127ms
+ POST /api/admin/login/ 200 in 171ms
+ GET /api/admin/session/ 200 in 161ms
+ GET /api/shared/ 200 in 161ms
+ GET /api/admin/session/ 200 in 197ms
+ GET /api/shared/ 401 in 129ms
+ ○ Compiling /api/admin/logout ...
+ ✓ Compiled /api/admin/logout in 4.3s (1127 modules)
+ POST /api/admin/logout/ 200 in 5231ms
+ GET /api/admin/session/ 200 in 151ms
+ GET /admin/ 200 in 4306ms
+ GET /api/admin/session/ 200 in 398ms
+ GET /api/admin/session/ 200 in 581ms
+ GET /api/admin/session/ 200 in 580ms
+ POST /api/admin/login/ 401 in 142ms
+ POST /api/admin/login/ 200 in 187ms
+ GET /api/admin/session/ 200 in 365ms
+ GET /api/admin/session/ 200 in 360ms
+ GET /api/admin/session/ 200 in 360ms
+ GET /api/groups/ 200 in 1645ms
+ GET /api/shared/ 200 in 1790ms
+ GET /api/groups/ 200 in 1639ms
+<w> [webpack.cache.PackFileCacheStrategy] Caching failed for pack: Error: EPERM: operation not permitted, rename 'C:\Users\dell\Downloads\dbs_dbs\.next\cache\webpack\client-development\1.pack.gz_' -> 'C:\Users\dell\Downloads\dbs_dbs\.next\cache\webpack\client-development\1.pack.gz'
+ GET /admin/ 200 in 896ms
+ GET /api/admin/session/ 200 in 235ms
+ GET /api/admin/session/ 200 in 372ms
+ GET /api/admin/session/ 200 in 373ms
