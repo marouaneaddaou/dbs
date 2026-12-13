@@ -5,7 +5,7 @@ import { membershipNamesForIds, normalizeParticipantName } from "../lib/particip
 import type { SharedStateDocument } from "../lib/shared/schema";
 
 const BASE = (process.env.E2E_BASE_URL ?? "http://localhost:3000").replace(/\/+$/, "");
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD ?? "1234";
+const ADMIN_PASSWORD = "1234";
 const seed = GROUP_SEEDS[0];
 const GROUP: BoxGroup = {
   id: seed.id,

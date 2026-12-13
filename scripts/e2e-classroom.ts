@@ -1,4 +1,4 @@
-﻿import { chromium, type Browser, type Page } from "playwright";
+import { chromium, type Browser, type Page } from "playwright";
 
 /**
  * Classroom end-to-end check (Playwright, real browsers over WebRTC).
@@ -74,7 +74,6 @@ async function run(): Promise<void> {
     const context = await browser.newContext();
     await context.addInitScript((quiz) => {
       localStorage.setItem("dbs_quiz_rooms_v1", JSON.stringify([quiz]));
-      sessionStorage.setItem("dbs_admin_session_v1", JSON.stringify(true));
     }, seededQuiz);
 
     /* ------------------------------- teacher ------------------------------- */

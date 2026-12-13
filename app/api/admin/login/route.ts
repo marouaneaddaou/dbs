@@ -1,5 +1,5 @@
 ﻿import { NextRequest, NextResponse } from 'next/server';
-import { createAdminSessionToken, getAdminCookieName, getAdminCookieMaxAge, getAdminPassword } from '@/lib/server/admin-auth';
+import { createAdminSessionToken, getAdminCookieName, getAdminCookieMaxAge, verifyAdminPassword } from '@/lib/server/admin-auth';
 
 export const dynamic = 'force-dynamic';
 
@@ -7,14 +7,8 @@ export async function POST(req: NextRequest) {
   try {
     const body = await req.json().catch(() => ({}));
     const rawPassword = typeof body?.password === 'string' ? body.password : '';
-    const password = rawPassword.trim();
 
-    const expectedPassword = getAdminPassword();
-    if (!expectedPassword) {
-      console.error('[admin-login] ADMIN_KEY is not configured on the server (environment variable missing or empty).');
-      return NextResponse.json({ ok: false }, { status: 401 });
-    }
-    if (password !== expectedPassword) {
+    if (!verifyAdminPassword(rawPassword)) {
       return NextResponse.json({ ok: false }, { status: 401 });
     }
 

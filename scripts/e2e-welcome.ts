@@ -12,7 +12,7 @@ import { chromium, type Browser, type BrowserContext, type Page } from "playwrig
  */
 
 const BASE = (process.env.E2E_BASE_URL ?? "http://localhost:3000").replace(/\/+$/, "");
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD ?? "1234";
+const ADMIN_PASSWORD = "1234";
 
 const EXPECTED_TEXTS = [
   "„Hast du Schwierigkeiten beim Deutschlernen?“",

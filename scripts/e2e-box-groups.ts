@@ -10,7 +10,6 @@ const BOX_GROUPS: BoxGroup[] = GROUP_SEEDS.map((seed) => ({
 }));
 
 const BASE = (process.env.E2E_BASE_URL ?? "http://localhost:3000").replace(/\/+$/, "");
-const ADMIN_SESSION_KEY = "dbs_admin_session_v1";
 const CONFIGS_KEY = "dbs_random_boxes_configs_v1";
 const GAMES_KEY = "dbs_random_boxes_games_v1";
 
@@ -54,9 +53,6 @@ function sameList(actual: readonly string[], expected: readonly string[]) {
 
 async function authenticatedPage(browser: Browser, viewport?: { width: number; height: number }) {
   const ctx = await browser.newContext(viewport ? { viewport } : undefined);
-  await ctx.addInitScript(`(() => {
-    sessionStorage.setItem("${ADMIN_SESSION_KEY}", JSON.stringify(true));
-  })();`);
   const page = await ctx.newPage();
   page.on("pageerror", (err) => console.error("  [pageerror]", err.message));
   await page.goto(`${BASE}/boxes/`);

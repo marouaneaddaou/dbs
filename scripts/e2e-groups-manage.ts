@@ -1,5 +1,4 @@
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
-import { readFileSync } from "node:fs";
 import type { SharedStateDocument } from "../lib/shared/schema";
 
 /**
@@ -17,24 +16,7 @@ import type { SharedStateDocument } from "../lib/shared/schema";
 
 const BASE = (process.env.E2E_BASE_URL ?? "http://localhost:3000").replace(/\/+$/, "");
 
-function resolvePassword(): string {
-  const fromEnv = process.env.ADMIN_KEY?.trim();
-  if (fromEnv) return fromEnv;
-  try {
-    const line = readFileSync(".env.local", "utf8")
-      .split(/\r?\n/)
-      .find((l) => l.trim().startsWith("ADMIN_KEY="));
-    if (line) {
-      const value = line.slice(line.indexOf("=") + 1).trim().replace(/^["']|["']$/g, "");
-      if (value) return value;
-    }
-  } catch {
-    /* no .env.local */
-  }
-  return process.env.ADMIN_PASSWORD ?? "1234";
-}
-
-const PASSWORD = resolvePassword();
+const PASSWORD = "1234";
 const STAMP = Date.now();
 const TEST_GROUP = `E2E Neue Gruppe ${STAMP}`;
 const GAME_NAME = `E2E Temp Spiel ${STAMP}`;

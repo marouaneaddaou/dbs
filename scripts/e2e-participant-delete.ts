@@ -14,7 +14,7 @@ import type { SharedStateDocument } from "../lib/shared/schema";
  */
 
 const BASE = (process.env.E2E_BASE_URL ?? "http://localhost:3000").replace(/\/+$/, "");
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD ?? "1234";
+const ADMIN_PASSWORD = "1234";
 const CONFIGS_KEY = "dbs_random_boxes_configs_v1";
 
 const TS = Date.now();

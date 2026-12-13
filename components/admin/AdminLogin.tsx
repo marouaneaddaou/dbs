@@ -10,7 +10,7 @@ import { Field, Input } from "@/components/ui/Field";
 
 /**
  * Password-only admin login. No email or username — just the password.
- * On success the session is stored in sessionStorage and the caller re-renders.
+ * On success the server sets an httpOnly session cookie and the caller re-renders.
  * With `showWelcome` the animated welcome slideshow sits directly above the form.
  */
 export function AdminLogin({

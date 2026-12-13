@@ -118,7 +118,6 @@ async function run(): Promise<void> {
     // String form avoids esbuild's function transform breaking in the browser.
     await ctx1.addInitScript(`(() => {
       localStorage.setItem("dbs_quiz_rooms_v1", JSON.stringify(${JSON.stringify([roomA, roomB])}));
-      sessionStorage.setItem("dbs_admin_session_v1", JSON.stringify(true));
       try { Object.defineProperty(Navigator.prototype, "share", { value: undefined, configurable: true }); } catch (e) {}
     })();`);
 
@@ -205,7 +204,6 @@ async function run(): Promise<void> {
     const ctx2 = await browser.newContext();
     await ctx2.addInitScript(`(() => {
       localStorage.setItem("dbs_quiz_rooms_v1", JSON.stringify(${JSON.stringify([roomA])}));
-      sessionStorage.setItem("dbs_admin_session_v1", JSON.stringify(true));
       window.__shared = [];
       Object.defineProperty(Navigator.prototype, "share", {
         configurable: true,
@@ -252,7 +250,6 @@ async function run(): Promise<void> {
     // Only room B exists, so room A's link is dead.
     await ctx3.addInitScript(`(() => {
       localStorage.setItem("dbs_quiz_rooms_v1", JSON.stringify(${JSON.stringify([roomB])}));
-      sessionStorage.setItem("dbs_admin_session_v1", JSON.stringify(true));
     })();`);
 
     const admin3 = await ctx3.newPage();
@@ -296,7 +293,6 @@ async function run(): Promise<void> {
     // String form avoids esbuild's function transform breaking in the browser.
     await ctx5.addInitScript(`(() => {
       localStorage.setItem("dbs_quiz_rooms_v1", JSON.stringify(${JSON.stringify([roomA])}));
-      sessionStorage.setItem("dbs_admin_session_v1", JSON.stringify(true));
       window.__opened = [];
       window.open = (u) => { window.__opened.push(String(u)); return null; };
       window.__shared = [];
@@ -422,7 +418,6 @@ async function run(): Promise<void> {
     await ctx6.grantPermissions(["clipboard-read", "clipboard-write"], { origin: BASE });
     await ctx6.addInitScript(`(() => {
       localStorage.setItem("dbs_quiz_rooms_v1", JSON.stringify(${JSON.stringify([roomA])}));
-      sessionStorage.setItem("dbs_admin_session_v1", JSON.stringify(true));
       try { Object.defineProperty(Navigator.prototype, "share", { value: undefined, configurable: true }); } catch (e) {}
     })();`);
 

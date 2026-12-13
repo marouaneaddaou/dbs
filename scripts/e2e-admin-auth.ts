@@ -1,5 +1,4 @@
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
-import { readFileSync } from "node:fs";
 
 /**
  * Admin authentication end-to-end check (Playwright + HTTP).
@@ -9,36 +8,19 @@ import { readFileSync } from "node:fs";
  *
  * Covers the complete admin auth flow:
  *  1. wrong password is rejected with 401 and never issues a session cookie
- *  2. the configured password (ADMIN_KEY) is accepted with 200 + session cookie
+ *  2. the fixed admin password (1234) is accepted with 200 + session cookie
  *  3. surrounding whitespace in the submitted password is tolerated
  *  4. the session endpoint reports authed with the cookie, unauthed without it
  *  5. an admin-guarded API accepts the cookie and rejects its absence
  *  6. logout clears the cookie so the session reports unauthed again
  *  7. the UI shows the exact German error for a wrong password
- *  8. the UI signs in with the configured password and renders the dashboard
+ *  8. the UI signs in with the admin password and renders the dashboard
  */
 
 const BASE = (process.env.E2E_BASE_URL ?? "http://localhost:3000").replace(/\/+$/, "");
 const COOKIE = "dbs_admin_session";
 
-function resolvePassword(): string {
-  const fromEnv = process.env.ADMIN_KEY?.trim();
-  if (fromEnv) return fromEnv;
-  try {
-    const line = readFileSync(".env.local", "utf8")
-      .split(/\r?\n/)
-      .find((l) => l.trim().startsWith("ADMIN_KEY="));
-    if (line) {
-      const value = line.slice(line.indexOf("=") + 1).trim().replace(/^["']|["']$/g, "");
-      if (value) return value;
-    }
-  } catch {
-    /* no .env.local — fall through */
-  }
-  return "1234";
-}
-
-const PASSWORD = resolvePassword();
+const PASSWORD = "1234";
 const WRONG = "definitely-the-wrong-password";
 
 let passed = 0;

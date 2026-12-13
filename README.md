@@ -277,7 +277,7 @@ components/
   layout/                  Navbar, Footer, Background, PageHeader
   CountdownTimer.tsx  Podium.tsx  GiftBox.tsx  Providers.tsx
 lib/
-  admin-auth.ts      Demo password gate: login/logout + useAdminAuth hook
+  admin-auth.ts      Client admin session: login/logout + useAdminAuth hook (cookie-backed)
   storage.ts        Versioned, SSR-safe localStorage + backup/import
   hooks.ts          useHydrated, useLocalStorage
   randomization.ts  shuffle, content/box assignment helpers
@@ -300,22 +300,23 @@ Provided as-is for personal and educational use.
 
 ---
 
-## Admin Dashboard (/admin)  private area
+## Admin Dashboard (/admin) - private area
 
 The control center is **password-protected**. Opening `/admin` (or any admin-only page) without a session
-shows a login screen; the password is **`123456`**.
+shows a login screen; the admin password is **`1234`** and is verified on the server
+(`POST /api/admin/login`).
 
-- **Session**: after login the session lives in `sessionStorage` (`dbs_admin_session_v1`)  closing the tab
-  requires logging in again. Nothing about the password is persisted.
+- **Session**: a successful login sets an `httpOnly` session cookie (`dbs_admin_session`, valid 8 hours).
+  The password never reaches the client bundle and nothing about it is persisted in the browser.
 - **Gated routes**: `/admin`, `/settings`, `/boxes`, `/quiz/create`, `/votes/create`, plus host/creator views
   (`/quiz/room?host=1` for signed-in admins, `/votes/room?host=1`). Participant pages (`/`, `/quiz`, `/votes`,
-  non-host room views  and shared quiz-room links opened without a session, which land on the username +
+  non-host room views - and shared quiz-room links opened without a session, which land on the username +
   join screen) never show admin links or controls.
-- **Logout** button in the dashboard header clears the session.
+- **Logout** button in the dashboard header clears the session cookie.
 
-> �a�️ **Demo-only gate.** This is a frontend app with no server: the password ships in the client bundle, so
-> this protects against casual access only  it is **not** production-grade authentication. A real private
-> admin area requires server-side auth (see `lib/admin-auth.ts`).
+> **Server-side auth.** Login, session probe and logout live in `app/api/admin/*`; the fixed password and the
+> HMAC-signed session token are implemented in `lib/server/admin-auth.ts` (server-only, never shipped to the
+> browser). Every admin API re-verifies the session cookie before acting.
 
 A central control center for managing everything stored in this browser:
 

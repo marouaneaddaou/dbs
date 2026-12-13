@@ -23,7 +23,6 @@ const BASE = (process.env.E2E_BASE_URL ?? "http://localhost:3000").replace(/\/+$
 const BOX_KEYS = {
   configs: "dbs_random_boxes_configs_v1",
   games: "dbs_random_boxes_games_v1",
-  admin: "dbs_admin_session_v1",
 };
 
 /** The pasted list from the requirement — "Box N:" labels must be stripped. */
@@ -94,12 +93,6 @@ async function run(): Promise<void> {
 
   try {
     const ctx = await browser.newContext();
-    // String form avoids esbuild's function transform breaking in the browser.
-    // Only session state lives here — it re-runs on every navigation and must
-    // never touch localStorage (the persistence check reloads the page).
-    await ctx.addInitScript(`(() => {
-      sessionStorage.setItem("${BOX_KEYS.admin}", JSON.stringify(true));
-    })();`);
 
     const page = await ctx.newPage();
     page.on("pageerror", (err) => console.error("  [pageerror]", err.message));
